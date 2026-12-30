@@ -17,17 +17,22 @@ def parse(line):
  scheme,raw=line.split("://",1); scheme=scheme.lower(); u=urllib.parse.urlsplit(line); q=urllib.parse.parse_qs(u.query); name=name_clean(u.fragment)
  if scheme=="vmess":
   o=json.loads(b64(raw.split("#",1)[0]).decode("utf-8-sig")); host=str(o["add"]); port=int(o["port"]); net=str(o.get("net") or "tcp").lower(); tls=str(o.get("tls") or "").lower()=="tls"
-  stream={"network":net}
+  transport={"tcp":"raw","ws":"websocket","grpc":"grpc","kcp":"mkcp","httpupgrade":"httpupgrade","xhttp":"xhttp"}
+  if net not in transport: raise ValueError("unsupported vmess transport for current Xray: "+net)
+  stream={"method":transport[net]}
   if tls: stream.update(security="tls",tlsSettings={"serverName":o.get("sni") or o.get("host") or host})
   if net=="ws": stream["wsSettings"]={"path":o.get("path") or "/","headers":{"Host":o.get("host") or host}}
   elif net=="grpc": stream["grpcSettings"]={"serviceName":o.get("path") or ""}
   elif net not in ("tcp","kcp","http","domainsocket","quic","ws","grpc"): raise ValueError("unsupported vmess transport "+net)
-  out={"protocol":"vmess","settings":{"vnext":[{"address":host,"port":port,"users":[{"id":o["id"],"alterId":int(o.get("aid") or 0),"security":o.get("scy") or "auto"}]}]},"streamSettings":stream}
+  out={"protocol":"vmess","settings":{"address":host,"port":port,"id":o["id"],"security":o.get("scy") or "auto"},"streamSettings":stream}
   return out,host,name or name_clean(o.get("ps","")),port,scheme
  if scheme=="vless":
   host,port=u.hostname,u.port
   if not host or not port or not u.username: raise ValueError("invalid vless URI")
-  net=q1(q,"type","tcp").lower(); sec=q1(q,"security").lower(); stream={"network":net}
+  net=q1(q,"type","tcp").lower(); sec=q1(q,"security").lower()
+  transport={"tcp":"raw","ws":"websocket","grpc":"grpc","kcp":"mkcp","httpupgrade":"httpupgrade","xhttp":"xhttp"}
+  if net not in transport: raise ValueError("unsupported vless transport for current Xray: "+net)
+  stream={"method":transport[net]}
   if sec=="tls": stream.update(security="tls",tlsSettings={"serverName":q1(q,"sni",host),"alpn":q.get("alpn",[])})
   elif sec=="reality": stream.update(security="reality",realitySettings={"serverName":q1(q,"sni",host),"publicKey":q1(q,"pbk"),"shortId":q1(q,"sid"),"fingerprint":q1(q,"fp","chrome"),"spiderX":q1(q,"spx","/")})
   if net=="ws": stream["wsSettings"]={"path":q1(q,"path","/"),"headers":{"Host":q1(q,"host",host)}}
@@ -35,13 +40,16 @@ def parse(line):
   elif net not in ("tcp","kcp","http","domainsocket","quic","ws","grpc","httpupgrade","xhttp"): raise ValueError("unsupported vless transport "+net)
   user={"id":urllib.parse.unquote(u.username),"encryption":q1(q,"encryption","none")}
   if q1(q,"flow"): user["flow"]=q1(q,"flow")
-  return {"protocol":"vless","settings":{"vnext":[{"address":host,"port":port,"users":[user]}]},"streamSettings":stream},host,name,port,scheme
+  settings={"address":host,"port":port,**user}
+  return {"protocol":"vless","settings":settings,"streamSettings":stream},host,name,port,scheme
  if scheme=="trojan":
   host,port=u.hostname,u.port
   if not host or not port or not u.username: raise ValueError("invalid trojan URI")
-  stream={"network":q1(q,"type","tcp")}
+  net=q1(q,"type","tcp").lower(); transport={"tcp":"raw","ws":"websocket","grpc":"grpc","kcp":"mkcp","httpupgrade":"httpupgrade","xhttp":"xhttp"}
+  if net not in transport: raise ValueError("unsupported trojan transport for current Xray: "+net)
+  stream={"method":transport[net]}
   if q1(q,"security","tls")=="tls": stream.update(security="tls",tlsSettings={"serverName":q1(q,"sni",host),"alpn":q.get("alpn",[])})
-  return {"protocol":"trojan","settings":{"servers":[{"address":host,"port":port,"password":urllib.parse.unquote(u.username)}]},"streamSettings":stream},host,name,port,scheme
+  return {"protocol":"trojan","settings":{"address":host,"port":port,"password":urllib.parse.unquote(u.username)},"streamSettings":stream},host,name,port,scheme
  if scheme=="ss":
   body=raw.split("#",1)[0]
   if "@" not in body: body=b64(body).decode()
@@ -54,7 +62,7 @@ def parse(line):
    if not password: password=auth.split(":",1)[1]
   else: raise ValueError("invalid shadowsocks credentials")
   if not host or not port: raise ValueError("invalid shadowsocks endpoint")
-  return {"protocol":"shadowsocks","settings":{"servers":[{"address":host,"port":port,"method":method,"password":password}]}},host,name,port,scheme
+  return {"protocol":"shadowsocks","settings":{"address":host,"port":port,"method":method,"password":password}},host,name,port,scheme
  raise ValueError("unsupported protocol "+scheme)
 def cidrs():
  CACHE.mkdir(parents=True,exist_ok=True); paths=[CACHE/"ips-v4.txt",CACHE/"ips-v6.txt"]
