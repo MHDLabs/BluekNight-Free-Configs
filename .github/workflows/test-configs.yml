@@ -1,0 +1,63 @@
+name: Test proxy configurations
+
+on:
+  push:
+  schedule:
+    - cron: "0 0 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: proxy-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Restore Xray and Cloudflare cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            .cache/xray
+            .cache/cloudflare
+          key: blueknight-${{ runner.os }}-${{ runner.arch }}-${{ github.run_id }}
+          restore-keys: |
+            blueknight-${{ runner.os }}-${{ runner.arch }}-
+      - name: Install Xray Core
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p .cache/xray
+          if [[ ! -x .cache/xray/xray ]]; then
+            asset_url="$(curl -fsSL https://api.github.com/repos/XTLS/Xray-core/releases/latest | jq -r '.assets[] | select(.name == "Xray-linux-64.zip") | .browser_download_url' | head -n1)"
+            test -n "$asset_url" && test "$asset_url" != "null"
+            curl -fsSL "$asset_url" -o /tmp/xray.zip
+            unzip -oq /tmp/xray.zip xray -d .cache/xray
+            chmod +x .cache/xray/xray
+          fi
+          .cache/xray/xray version
+      - name: Validate Python syntax
+        run: python -m py_compile scripts/test_configs.py
+      - name: Run real proxy tests
+        env:
+          MAX_WORKERS: "24"
+          TCP_TIMEOUT: "4"
+          TUNNEL_TIMEOUT: "14"
+          RETRIES: "1"
+        run: python scripts/test_configs.py
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: blueknight-results-${{ github.run_number }}
+          path: results/
+          if-no-files-found: warn
+          retention-days: 7
