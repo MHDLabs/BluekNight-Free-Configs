@@ -11,6 +11,8 @@ def b64(s):
  s=s.strip(); return base64.urlsafe_b64decode((s+"="*(-len(s)%4)).encode())
 def q1(q,k,d=""): return q.get(k,[d])[0]
 def name_clean(s): return re.sub(r"\s+"," ",urllib.parse.unquote(s or "").strip())[:100] or "Proxy"
+def country_flag(code):
+ return "".join(chr(0x1F1E6+ord(c)-65) for c in code) if re.fullmatch(r"[A-Z]{2}",code or "") else "🏳️"
 def parse(line):
  scheme,raw=line.split("://",1); scheme=scheme.lower(); u=urllib.parse.urlsplit(line); q=urllib.parse.parse_qs(u.query); name=name_clean(u.fragment)
  if scheme=="vmess":
@@ -82,11 +84,14 @@ def probe(outbound,index):
  port=20000+(index%30000); outbound["tag"]="proxy"
  cfg={"log":{"loglevel":"error"},"inbounds":[{"listen":"127.0.0.1","port":port,"protocol":"socks","settings":{"auth":"noauth","udp":False}}],"outbounds":[outbound,{"protocol":"freedom","tag":"direct"}]}
  with tempfile.TemporaryDirectory(prefix="bk-xray-") as td:
-  cp=Path(td)/"config.json"; cp.write_text(json.dumps(cfg)); proc=subprocess.Popen([str(XRAY),"run","-c",str(cp)],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+  cp=Path(td)/"config.json"; cp.write_text(json.dumps(cfg)); log_file=open(Path(td)/"xray.log","w+")
+  proc=subprocess.Popen([str(XRAY),"run","-c",str(cp)],stdout=log_file,stderr=subprocess.STDOUT)
   try:
    ready=False; deadline=time.monotonic()+6
    while time.monotonic()<deadline:
-    if proc.poll() is not None: raise RuntimeError("Xray failed to start")
+    if proc.poll() is not None:
+     log_file.flush(); log_file.seek(0); detail=log_file.read().strip()[-500:]
+     raise RuntimeError("Xray failed to start: "+(detail or "no diagnostic output"))
     try:
      with socket.create_connection(("127.0.0.1",port),timeout=.2): ready=True; break
     except OSError: time.sleep(.1)
@@ -112,8 +117,9 @@ def probe(outbound,index):
    proc.terminate()
    try: proc.wait(timeout=2)
    except subprocess.TimeoutExpired: proc.kill(); proc.wait()
+   log_file.close()
 def label(line,scheme,name,country,cf):
- suffix=f"-{country} {FLAGS.get(country,'🏳️')}"+("-CF" if cf else "")
+ suffix=f"-{country} {FLAGS.get(country,country_flag(country))}"+("-CF" if cf else "")
  if scheme=="vmess":
   obj=json.loads(b64(line.split("://",1)[1].split("#",1)[0]).decode("utf-8-sig")); obj["ps"]=(name_clean(obj.get("ps",""))+suffix)[:120]
   return "vmess://"+base64.b64encode(json.dumps(obj,separators=(",",":"),ensure_ascii=False).encode()).decode()
